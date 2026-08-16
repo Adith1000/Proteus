@@ -8,9 +8,14 @@
 // makes gguf_shard_check.cpp able to read them with the very same parser
 // used on the original.
 //
-// Only per-layer tensors ("blk.<N>.*") are sharded. The three global
-// tensors (token embedding, final norm, output head) aren't part of any
-// layer, so they're intentionally left out of every shard.
+// Per-layer tensors ("blk.<N>.*") go to whichever shard owns that layer.
+// The three global tensors are NOT layer tensors, but a pipeline can't
+// actually run without them: whichever shard owns layer 0 also needs
+// token_embd.weight (nothing upstream of it to hand it an activation --
+// it has to turn token ids into one itself), and whichever shard owns the
+// last layer also needs output_norm.weight + output.weight (nothing
+// downstream to turn its activation into logits). Every other shard gets
+// neither -- they only ever see and produce activations.
 //
 // Build: part of the top-level CMake build, or standalone:
 //        g++ -std=c++17 -O2 -o gguf_shard gguf_shard.cpp
@@ -39,6 +44,7 @@ int main(int argc, char** argv) {
         if (!src.have_block_count) {
             throw std::runtime_error("could not find a <architecture>.block_count key -- don't know the layer count");
         }
+        int num_layers = static_cast<int>(src.block_count);
         std::vector<ManifestEntry> manifest = read_manifest(manifest_path);
         if (manifest.empty()) throw std::runtime_error("manifest " + manifest_path + " has no entries");
 
@@ -58,14 +64,26 @@ int main(int argc, char** argv) {
                   << "manifest: " << manifest_path << "  (" << manifest.size() << " shards)\n\n";
 
         int tensors_written = 0;
+        int globals_written = 0;
         for (size_t s = 0; s < manifest.size(); ++s) {
             const ManifestEntry& m = manifest[s];
             int lo = m.layer_start, hi = m.layer_end;
+            bool is_first_shard = (lo == 0);
+            bool is_last_shard = (hi == num_layers - 1);
 
             std::vector<TensorInfo> shard_tensors;
             for (const auto& t : src.tensors) {
                 auto idx = blk_index(t.name);
-                if (idx && *idx >= lo && *idx <= hi) shard_tensors.push_back(t);
+                if (idx) {
+                    if (*idx >= lo && *idx <= hi) shard_tensors.push_back(t);
+                    continue;
+                }
+                // global tensor -- only at the pipeline boundary that needs it
+                if (is_first_shard && t.name == "token_embd.weight") {
+                    shard_tensors.push_back(t);
+                } else if (is_last_shard && (t.name == "output_norm.weight" || t.name == "output.weight")) {
+                    shard_tensors.push_back(t);
+                }
             }
 
             // Copy every original metadata entry verbatim (architecture,
@@ -87,22 +105,26 @@ int main(int argc, char** argv) {
                              [&](const TensorInfo& t) { return read_tensor_bytes(src_in, src.data_start, t); });
 
             uint64_t bytes = 0;
-            for (auto& t : shard_tensors) bytes += t.byte_size;
+            int blk_count = 0, global_count = 0;
+            for (auto& t : shard_tensors) {
+                bytes += t.byte_size;
+                if (blk_index(t.name)) ++blk_count; else ++global_count;
+            }
 
-            std::cout << m.worker_id << ": layers " << lo << "-" << hi
-                      << "  tensors=" << shard_tensors.size()
-                      << "  data=" << human_size(bytes)
-                      << "  -> " << out_path << "\n";
+            std::cout << m.worker_id << ": layers " << lo << "-" << hi << "  tensors=" << shard_tensors.size()
+                      << " (" << blk_count << " layer";
+            if (global_count > 0) std::cout << " + " << global_count << " global";
+            std::cout << ")  data=" << human_size(bytes) << "  -> " << out_path << "\n";
 
-            tensors_written += static_cast<int>(shard_tensors.size());
+            tensors_written += blk_count;
+            globals_written += global_count;
         }
 
         std::cout << "\n" << tensors_written << " of " << total_blk_tensors << " layer tensors written across "
                   << manifest.size() << " shards"
                   << (tensors_written == total_blk_tensors ? " (all accounted for)\n" : "  *** MISMATCH ***\n");
-        if (global_tensors > 0) {
-            std::cout << global_tensors << " global (non-layer) tensor(s) were not included in any shard.\n";
-        }
+        std::cout << globals_written << " of " << global_tensors << " global tensors written"
+                  << (globals_written == global_tensors ? " (all accounted for)\n" : "  *** MISMATCH ***\n");
 
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";

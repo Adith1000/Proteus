@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proteus Control</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #12181f;
+    --surface-2: #1a222c;
+    --border: #263041;
+    --border-strong: #37455a;
+    --ink: #e6edf3;
+    --ink-2: #93a2b7;
+    --ink-3: #667588;
+    --accent: #3fc7c0;       /* control-plane / real, working things */
+    --accent-soft: #10302e;
+    --pending: #e0a93d;      /* not-yet-wired things */
+    --pending-soft: #362a10;
+    --good: #4fbe7e;
+    --good-soft: #123625;
+    --bad: #f1585b;
+    --bad-soft: #3a1a1b;
+    --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14.5px;
+    line-height: 1.5;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 22px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  header .brand { display: flex; align-items: baseline; gap: 10px; }
+  header h1 { font-size: 1.05rem; margin: 0; letter-spacing: 0.01em; }
+  header .sub { color: var(--ink-3); font-size: 0.78rem; font-family: var(--mono); }
+  .conn { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 0.76rem; color: var(--ink-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .dot.up { background: var(--good); box-shadow: 0 0 6px var(--good); }
+  .dot.down { background: var(--bad); }
+
+  main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    padding: 20px;
+    max-width: 1360px;
+    margin: 0 auto;
+  }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .span2 { grid-column: 1 / -1; }
+
+  .panel {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .panel .head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid var(--border);
+  }
+  .panel .head h2 { font-size: 0.92rem; margin: 0; }
+  .panel .head .desc { color: var(--ink-3); font-size: 0.74rem; margin-top: 2px; }
+  .panel .body { padding: 14px 16px; flex: 1; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 0.66rem;
+    font-weight: 600; letter-spacing: 0.02em; padding: 2px 7px; border-radius: 999px; text-transform: uppercase;
+  }
+  .badge.real { background: var(--accent-soft); color: var(--accent); }
+  .badge.pending { background: var(--pending-soft); color: var(--pending); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--ink-3); font-family: var(--mono); font-size: 0.66rem; letter-spacing: 0.04em; text-transform: uppercase; font-weight: 600; }
+  td.mono, .mono { font-family: var(--mono); }
+  .muted { color: var(--ink-3); }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+  .pill.alive { background: var(--good-soft); color: var(--good); }
+  .pill.dead { background: var(--bad-soft); color: var(--bad); }
+  .pill.unknown { background: var(--surface-2); color: var(--ink-3); border: 1px solid var(--border); }
+
+  .chip { display: inline-block; font-family: var(--mono); font-size: 0.68rem; padding: 1px 7px; border-radius: 5px; border: 1px solid var(--border-strong); color: var(--ink-2); }
+  .chip.cloud { border-color: #5b7fd6; color: #8fa8ea; }
+  .chip.personal { border-color: #7fbf6a; color: #a3d68f; }
+  .chip.lan { border-color: #d69f4c; color: #e6b96e; }
+
+  .hop { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-family: var(--mono); font-size: 0.72rem; padding: 4px 0 4px 24px; }
+  .hop .arrow { color: var(--accent); }
+
+  input, select, textarea, button {
+    font-family: var(--sans); font-size: 0.82rem; background: var(--surface-2); color: var(--ink);
+    border: 1px solid var(--border-strong); border-radius: 6px; padding: 5px 8px;
+  }
+  input.mono, td input, td select { font-family: var(--mono); font-size: 0.78rem; }
+  button {
+    cursor: pointer; background: var(--accent-soft); color: var(--accent); border-color: transparent;
+    font-weight: 600; padding: 6px 12px;
+  }
+  button:hover { filter: brightness(1.15); }
+  button.ghost { background: transparent; border: 1px solid var(--border-strong); color: var(--ink-2); }
+  button.danger { background: var(--bad-soft); color: var(--bad); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; filter: none; }
+  button.small { padding: 3px 8px; font-size: 0.72rem; }
+
+  .row-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .empty-note { color: var(--ink-3); font-size: 0.82rem; padding: 10px 0; }
+
+  .stub-note {
+    margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--pending-soft);
+    border: 1px solid #4a3a15; color: #d9b366; font-size: 0.78rem; line-height: 1.5;
+  }
+  .stub-note b { color: var(--pending); }
+
+  textarea.console-in { width: 100%; min-height: 60px; resize: vertical; }
+  .console-out {
+    background: #05070a; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    font-family: var(--mono); font-size: 0.8rem; color: var(--ink-3); min-height: 90px; margin-top: 10px;
+    white-space: pre-wrap;
+  }
+
+  .metric-toggle { display: flex; gap: 6px; margin-bottom: 12px; }
+  .metric-toggle button.active { background: var(--accent-soft); color: var(--accent); }
+  .metric-card { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .metric-card:last-child { border-bottom: none; }
+  .metric-card .v { font-family: var(--mono); font-size: 1.1rem; color: var(--ink-3); }
+
+  code.inline { font-family: var(--mono); font-size: 0.85em; background: var(--surface-2); padding: 1px 5px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>Proteus</h1>
+    <span class="sub">control plane</span>
+  </div>
+  <div class="conn"><span class="dot" id="connDot"></span><span id="connText">connecting&hellip;</span></div>
+</header>
+
+<main>
+
+  <!-- ================= TOPOLOGY ================= -->
+  <section class="panel span2">
+    <div class="head">
+      <div><h2>Topology <span class="badge real">real</span></h2>
+        <div class="desc">live from control_plane's registration + heartbeat state, cross-referenced with the last-generated manifest</div>
+      </div>
+      <span class="mono muted" id="manifestSource">no manifest found</span>
+    </div>
+    <div class="body" id="topologyBody">
+      <div class="empty-note">waiting for data&hellip;</div>
+    </div>
+  </section>
+
+  <!-- ================= RESOURCES ================= -->
+  <section class="panel span2">
+    <div class="head">
+      <div><h2>Resources <span class="badge real">real</span></h2>
+        <div class="desc">the candidate pool the allocator picks from — cloud, personal, or local-network machines. Edited here, saved to <code class="inline">deploy/resources.json</code></div>
+      </div>
+    </div>
+    <div class="body">
+      <table id="resourceTable">
+        <thead>
+          <tr><th>id</th><th>type</th><th>host</th><th>ram (mb)</th><th>network</th><th>notes</th><th></th></tr>
+        </thead>
+        <tbody id="resourceRows"></tbody>
+      </table>
+      <div class="row-actions">
+        <button class="ghost" onclick="addResourceRow()">+ add resource</button>
+        <button onclick="saveResources()">save</button>
+        <button class="ghost" onclick="copyCandidatesTxt()">copy as candidates.txt</button>
+        <span class="mono muted" id="resourceStatus"></span>
+      </div>
+      <div class="stub-note">
+        <b>Not yet wired:</b> saving here doesn't run the allocator automatically. Copy the
+        <code class="inline">candidates.txt</code> output and run
+        <code class="inline">./build/allocator model.gguf candidates.txt deploy/manifest.txt</code>
+        yourself for now — a "Deploy" button that does this for you is a natural next step once
+        remote (cloud/LAN) launch is wired up.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CONSOLE ================= -->
+  <section class="panel">
+    <div class="head">
+      <div><h2>Console <span class="badge pending">pending</span></h2>
+        <div class="desc">prompt in, streamed tokens out, per-hop latency</div>
+      </div>
+    </div>
+    <div class="body">
+      <textarea class="console-in" placeholder="The capital of France is" disabled></textarea>
+      <div class="row-actions"><button disabled>run</button><span class="mono muted">n-predict:</span><input class="mono" style="width:60px" value="24" disabled></div>
+      <div class="console-out">(nothing wired yet)</div>
+      <div class="stub-note">
+        <b>Backs:</b> "the pipeline actually works." Day 4's pipeline runs correctly today from the
+        terminal (see the runbook) — this panel will launch it for you once resource-aware process
+        spawning (local + remote) exists.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CHAOS ================= -->
+  <section class="panel">
+    <div class="head">
+      <div><h2>Chaos <span class="badge pending">pending</span></h2>
+        <div class="desc">kill a worker, watch the recovery clock</div>
+      </div>
+    </div>
+    <div class="body">
+      <table>
+        <thead><tr><th>worker</th><th>status</th><th></th></tr></thead>
+        <tbody id="chaosRows"><tr><td colspan="3" class="empty-note">no live workers</td></tr></tbody>
+      </table>
+      <div class="stub-note">
+        <b>Backs:</b> sub-2s recovery, on demand. Needs Day 6's control-plane reallocate/rewire step
+        (the <code class="inline">PAUSE_PIPELINE</code> TODO in <code class="inline">control_plane.cpp</code>) —
+        the kill buttons are disabled until that lands.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= METRICS ================= -->
+  <section class="panel span2">
+    <div class="head">
+      <div><h2>Metrics <span class="badge pending">pending</span></h2>
+        <div class="desc">F16 vs INT8 payload/latency, pulled from logged benchmark runs</div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="metric-toggle">
+        <button class="small active" disabled>F16</button>
+        <button class="small ghost" disabled>INT8</button>
+      </div>
+      <div class="metric-card"><span>payload / hop</span><span class="v">&mdash;</span></div>
+      <div class="metric-card"><span>median hop latency</span><span class="v">&mdash;</span></div>
+      <div class="metric-card"><span>p95 hop latency</span><span class="v">&mdash;</span></div>
+      <div class="stub-note">
+        <b>Backs:</b> the 45% latency / 50% payload numbers. Needs Day 5's <code class="inline">tc netem</code>
+        A/B benchmark harness to actually log something here — this panel reads whatever that harness
+        writes, it doesn't invent numbers.
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+const TYPE_OPTIONS = ["cloud", "personal", "lan"];
+const NETWORK_OPTIONS = ["wifi", "ethernet", "internet", "vpn", "loopback", "other"];
+
+let resources = [];
+let lastStatus = { workers: [] };
+let lastManifest = { source_file: null, shards: [] };
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// ---- polling ----
+async function pollStatus() {
+  try {
+    const res = await fetch('/api/status');
+    lastStatus = await res.json();
+    document.getElementById('connDot').className = 'dot up';
+    document.getElementById('connText').textContent = 'connected';
+  } catch (e) {
+    document.getElementById('connDot').className = 'dot down';
+    document.getElementById('connText').textContent = 'control_plane unreachable';
+  }
+  renderTopology();
+  renderChaos();
+}
+
+async function pollManifest() {
+  try {
+    const res = await fetch('/api/manifest');
+    lastManifest = await res.json();
+  } catch (e) { /* keep last known */ }
+  document.getElementById('manifestSource').textContent =
+    lastManifest.source_file ? lastManifest.source_file : 'no manifest found';
+  renderTopology();
+}
+
+async function loadResources() {
+  try {
+    const res = await fetch('/api/resources');
+    resources = await res.json();
+  } catch (e) { resources = []; }
+  renderResourceTable();
+  renderTopology();
+}
+
+// ---- topology ----
+function hopLabel(a, b) {
+  if (!a || !b) return 'network';
+  if (a.type === 'cloud' || b.type === 'cloud') return 'internet';
+  if (a.network === 'wifi' || b.network === 'wifi') return 'wifi (lan)';
+  if (a.network && a.network === b.network) return a.network;
+  return 'network';
+}
+
+function renderTopology() {
+  const body = document.getElementById('topologyBody');
+  const statusById = {};
+  for (const w of (lastStatus.workers || [])) statusById[w.id] = w;
+  const resById = {};
+  for (const r of resources) resById[r.id] = r;
+
+  // order: manifest order if we have one, else just the declared resource list
+  let ids;
+  let layersById = {};
+  if (lastManifest.shards && lastManifest.shards.length) {
+    ids = lastManifest.shards.map(s => s.worker_id);
+    for (const s of lastManifest.shards) layersById[s.worker_id] = s;
+  } else {
+    ids = resources.map(r => r.id);
+  }
+
+  if (ids.length === 0) {
+    body.innerHTML = '<div class="empty-note">no resources configured and no manifest generated yet — add resources below, or run the allocator</div>';
+    return;
+  }
+
+  body.innerHTML = '';
+  const table = el('table');
+  const thead = el('thead');
+  thead.innerHTML = '<tr><th>worker</th><th>type</th><th>layers</th><th>ram</th><th>heartbeat</th></tr>';
+  table.appendChild(thead);
+  const tbody = el('tbody');
+
+  ids.forEach((id, i) => {
+    const res = resById[id];
+    const st = statusById[id];
+    const layers = layersById[id];
+
+    if (i > 0) {
+      const hopRow = el('tr');
+      const hopCell = el('td');
+      hopCell.colSpan = 5;
+      const prev = resById[ids[i - 1]];
+      hopCell.innerHTML = `<div class="hop"><span class="arrow">&#8595;</span> ${hopLabel(prev, res)}</div>`;
+      hopRow.appendChild(hopCell);
+      tbody.appendChild(hopRow);
+    }
+
+    const tr = el('tr');
+    const idCell = el('td', 'mono', id);
+    tr.appendChild(idCell);
+
+    const typeCell = el('td');
+    if (res) typeCell.innerHTML = `<span class="chip ${res.type}">${res.type}</span>`;
+    else typeCell.innerHTML = '<span class="muted">unconfigured</span>';
+    tr.appendChild(typeCell);
+
+    const layerCell = el('td', 'mono', layers ? `${layers.layer_start}-${layers.layer_end}` : '—');
+    tr.appendChild(layerCell);
+
+    const ramCell = el('td', 'mono', st ? `${st.ram_mb} MB` : (res ? `${res.ram_mb} MB (declared)` : '—'));
+    tr.appendChild(ramCell);
+
+    const hbCell = el('td');
+    if (st) {
+      const pill = el('span', 'pill ' + (st.alive ? 'alive' : 'dead'), st.alive ? `alive · ${st.ms_since_heartbeat}ms` : 'dead');
+      hbCell.appendChild(pill);
+    } else {
+      hbCell.innerHTML = '<span class="pill unknown">not registered</span>';
+    }
+    tr.appendChild(hbCell);
+
+    tbody.appendChild(tr);
+  });
+
+  table.appendChild(tbody);
+  body.appendChild(table);
+}
+
+function renderChaos() {
+  const tbody = document.getElementById('chaosRows');
+  const workers = lastStatus.workers || [];
+  if (!workers.length) {
+    tbody.innerHTML = '<tr><td colspan="3" class="empty-note">no live workers</td></tr>';
+    return;
+  }
+  tbody.innerHTML = '';
+  for (const w of workers) {
+    const tr = el('tr');
+    tr.appendChild(el('td', 'mono', w.id));
+    const statusTd = el('td');
+    statusTd.innerHTML = `<span class="pill ${w.alive ? 'alive' : 'dead'}">${w.alive ? 'alive' : 'dead'}</span>`;
+    tr.appendChild(statusTd);
+    const actionTd = el('td');
+    actionTd.innerHTML = '<button class="small danger" disabled title="needs Day 6 reallocation logic">kill</button>';
+    tr.appendChild(actionTd);
+    tbody.appendChild(tr);
+  }
+}
+
+// ---- resources editor ----
+function renderResourceTable() {
+  const tbody = document.getElementById('resourceRows');
+  tbody.innerHTML = '';
+  resources.forEach((r, i) => tbody.appendChild(resourceRow(r, i)));
+}
+
+function resourceRow(r, i) {
+  const tr = el('tr');
+  tr.dataset.index = i;
+
+  const idInput = document.createElement('input');
+  idInput.value = r.id || '';
+  idInput.className = 'mono';
+  idInput.style.width = '90px';
+  idInput.onchange = () => resources[i].id = idInput.value;
+
+  const typeSelect = document.createElement('select');
+  TYPE_OPTIONS.forEach(t => {
+    const o = document.createElement('option');
+    o.value = t; o.textContent = t;
+    if (r.type === t) o.selected = true;
+    typeSelect.appendChild(o);
+  });
+  typeSelect.onchange = () => resources[i].type = typeSelect.value;
+
+  const hostInput = document.createElement('input');
+  hostInput.value = r.host || '';
+  hostInput.className = 'mono';
+  hostInput.placeholder = '127.0.0.1';
+  hostInput.onchange = () => resources[i].host = hostInput.value;
+
+  const ramInput = document.createElement('input');
+  ramInput.type = 'number';
+  ramInput.value = r.ram_mb || 0;
+  ramInput.className = 'mono';
+  ramInput.style.width = '70px';
+  ramInput.onchange = () => resources[i].ram_mb = parseInt(ramInput.value || '0', 10);
+
+  const netSelect = document.createElement('select');
+  NETWORK_OPTIONS.forEach(n => {
+    const o = document.createElement('option');
+    o.value = n; o.textContent = n;
+    if (r.network === n) o.selected = true;
+    netSelect.appendChild(o);
+  });
+  netSelect.onchange = () => resources[i].network = netSelect.value;
+
+  const notesInput = document.createElement('input');
+  notesInput.value = r.notes || '';
+  notesInput.onchange = () => resources[i].notes = notesInput.value;
+
+  [idInput, typeSelect, hostInput, ramInput, netSelect, notesInput].forEach(w => {
+    const td = document.createElement('td');
+    td.appendChild(w);
+    tr.appendChild(td);
+  });
+
+  const delTd = document.createElement('td');
+  const delBtn = document.createElement('button');
+  delBtn.className = 'small ghost';
+  delBtn.textContent = '✕';
+  delBtn.onclick = () => { resources.splice(i, 1); renderResourceTable(); };
+  delTd.appendChild(delBtn);
+  tr.appendChild(delTd);
+
+  return tr;
+}
+
+function addResourceRow() {
+  resources.push({ id: 'edge-' + (resources.length + 1), type: 'lan', host: '', ram_mb: 512, network: 'wifi', notes: '' });
+  renderResourceTable();
+}
+
+async function saveResources() {
+  const status = document.getElementById('resourceStatus');
+  try {
+    const res = await fetch('/api/resources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(resources),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || 'save failed');
+    status.textContent = 'saved ✓';
+    status.style.color = 'var(--good)';
+  } catch (e) {
+    status.textContent = 'error: ' + e.message;
+    status.style.color = 'var(--bad)';
+  }
+  setTimeout(() => { status.textContent = ''; }, 3000);
+}
+
+function copyCandidatesTxt() {
+  const lines = ['# id       ram_mb', ...resources.map(r => `${r.id}     ${r.ram_mb}`)];
+  const text = lines.join('\n') + '\n';
+  navigator.clipboard.writeText(text).then(() => {
+    const status = document.getElementById('resourceStatus');
+    status.textContent = 'candidates.txt copied to clipboard';
+    status.style.color = 'var(--accent)';
+    setTimeout(() => { status.textContent = ''; }, 3000);
+  });
+}
+
+// ---- boot ----
+loadResources();
+pollManifest();
+pollStatus();
+setInterval(pollStatus, 500);
+setInterval(pollManifest, 2000);
+</script>
+</body>
+</html>

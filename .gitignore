@@ -1,6 +1,6 @@
 llama.cpp/
 .DS_Store
 build/
-deploy/shards/
-deploy/manifest.txt
+deploy/shards*/
+deploy/manifest*.txt
 gguf_inspect

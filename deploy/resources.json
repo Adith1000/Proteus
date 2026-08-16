@@ -1,0 +1,26 @@
+[
+  {
+    "id": "edge-1",
+    "type": "personal",
+    "host": "127.0.0.1",
+    "ram_mb": 240,
+    "network": "loopback",
+    "notes": "this laptop, local test"
+  },
+  {
+    "id": "edge-2",
+    "type": "lan",
+    "host": "192.168.1.20",
+    "ram_mb": 512,
+    "network": "wifi",
+    "notes": "spare machine on home wifi"
+  },
+  {
+    "id": "edge-3",
+    "type": "cloud",
+    "host": "",
+    "ram_mb": 4096,
+    "network": "internet",
+    "notes": "GCP node, not provisioned yet"
+  }
+]

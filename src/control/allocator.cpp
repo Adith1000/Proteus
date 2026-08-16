@@ -64,12 +64,25 @@ std::vector<Candidate> read_candidates(const std::string& path, int64_t reserve_
     return out;
 }
 
-// Per-layer byte size = sum of every tensor named "blk.<N>.*" for that N.
+// Per-layer byte size = sum of every tensor named "blk.<N>.*" for that N,
+// PLUS the boundary tensors whichever shard ends up owning layer 0 / the
+// last layer will also have to carry (see gguf_shard.cpp): token_embd.weight
+// folded into layer 0's cost, output_norm.weight + output.weight folded
+// into the last layer's. Without this, the allocator would size the first
+// and last nodes as if they only ever hold plain layers, and gguf_shard
+// would then hand them a shard tens of MB bigger than planned -- a real
+// gap in "strict RAM constraints", not just a cosmetic undercount.
 std::vector<uint64_t> layer_byte_sizes(const GGUFFile& model, int num_layers) {
     std::vector<uint64_t> sizes(num_layers, 0);
     for (const auto& t : model.tensors) {
         auto idx = blk_index(t.name);
-        if (idx && *idx >= 0 && *idx < num_layers) sizes[*idx] += t.byte_size;
+        if (idx && *idx >= 0 && *idx < num_layers) {
+            sizes[*idx] += t.byte_size;
+        } else if (!idx && t.name == "token_embd.weight" && num_layers > 0) {
+            sizes[0] += t.byte_size;
+        } else if (!idx && (t.name == "output_norm.weight" || t.name == "output.weight") && num_layers > 0) {
+            sizes[num_layers - 1] += t.byte_size;
+        }
     }
     return sizes;
 }

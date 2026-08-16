@@ -1,0 +1,7 @@
+# id       ram_mb
+edge-1     240
+edge-2     240
+edge-3     240
+edge-4     240
+edge-5     100
+edge-6     150

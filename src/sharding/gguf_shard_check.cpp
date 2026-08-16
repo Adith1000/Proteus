@@ -7,13 +7,18 @@
 // and a byte-for-byte comparison.
 //
 // It does three separate checks:
-//   1. completeness  - every per-layer tensor in the original appears in
-//                       exactly one shard (no tensor missing, none duplicated)
-//   2. placement      - each tensor landed in the shard the *manifest* says
-//                       it should have (the manifest is read fresh here,
+//   1. completeness  - every per-layer tensor, plus the three global
+//                       tensors (token_embd, output_norm, output), appears
+//                       in exactly one shard (no tensor missing, none
+//                       duplicated)
+//   2. placement      - each layer tensor landed in the shard the
+//                       *manifest* says it should have, and each global
+//                       tensor landed only in the shard that's actually
+//                       allowed to have it (token_embd in the layer-0
+//                       shard, output_norm/output in the last-layer
+//                       shard) -- read fresh from the manifest here,
 //                       independent of each shard's own self-reported
-//                       sharding.* metadata -- a shard could claim anything
-//                       about itself and this check wouldn't care)
+//                       sharding.* metadata
 //   3. byte equality  - the tensor's raw bytes in the shard file match its
 //                       raw bytes in the original file, exactly
 //
@@ -27,6 +32,12 @@
 
 using namespace gguf;
 
+namespace {
+bool is_boundary_tensor(const std::string& name) {
+    return name == "token_embd.weight" || name == "output_norm.weight" || name == "output.weight";
+}
+} // namespace
+
 int main(int argc, char** argv) {
     if (argc != 4) {
         std::cerr << "usage: " << argv[0] << " <original.gguf> <manifest.txt> <shard_dir>\n";
@@ -38,6 +49,9 @@ int main(int argc, char** argv) {
 
     try {
         GGUFFile original = parse_gguf(original_path);
+        if (!original.have_block_count) throw std::runtime_error("original file has no <architecture>.block_count key");
+        int num_layers = static_cast<int>(original.block_count);
+
         std::vector<ManifestEntry> manifest = read_manifest(manifest_path);
         if (manifest.empty()) throw std::runtime_error("manifest " + manifest_path + " has no entries");
 
@@ -46,12 +60,12 @@ int main(int argc, char** argv) {
 
         std::map<std::string, const TensorInfo*> original_by_name;
         std::map<std::string, int> match_count;
-        int total_blk_tensors = 0;
+        int total_expected = 0;
         for (auto& t : original.tensors) {
-            if (blk_index(t.name)) {
+            if (blk_index(t.name) || is_boundary_tensor(t.name)) {
                 original_by_name[t.name] = &t;
                 match_count[t.name] = 0;
-                ++total_blk_tensors;
+                ++total_expected;
             }
         }
 
@@ -61,6 +75,9 @@ int main(int argc, char** argv) {
 
         for (const auto& m : manifest) {
             int lo = m.layer_start, hi = m.layer_end;
+            bool is_first_shard = (lo == 0);
+            bool is_last_shard = (hi == num_layers - 1);
+
             std::string shard_path = (std::filesystem::path(shard_dir) / (m.worker_id + ".gguf")).string();
             GGUFFile shard = parse_gguf(shard_path);
             std::ifstream shard_in(shard_path, std::ios::binary);
@@ -71,15 +88,28 @@ int main(int argc, char** argv) {
 
             for (auto& st : shard.tensors) {
                 auto idx = blk_index(st.name);
-                if (!idx) {
-                    std::cout << "  ! unexpected non-layer tensor in shard: " << st.name << "\n";
+                if (idx) {
+                    if (*idx < lo || *idx > hi) {
+                        std::cout << "  ! " << st.name << " (layer " << *idx << ") is outside " << m.worker_id
+                                  << "'s manifest range " << lo << "-" << hi << "\n";
+                        ++problems;
+                    }
+                } else if (st.name == "token_embd.weight") {
+                    if (!is_first_shard) {
+                        std::cout << "  ! token_embd.weight in " << m.worker_id
+                                  << ", which doesn't own layer 0\n";
+                        ++problems;
+                    }
+                } else if (st.name == "output_norm.weight" || st.name == "output.weight") {
+                    if (!is_last_shard) {
+                        std::cout << "  ! " << st.name << " in " << m.worker_id
+                                  << ", which doesn't own the last layer (" << (num_layers - 1) << ")\n";
+                        ++problems;
+                    }
+                } else {
+                    std::cout << "  ! unexpected tensor in shard: " << st.name << "\n";
                     ++problems;
                     continue;
-                }
-                if (*idx < lo || *idx > hi) {
-                    std::cout << "  ! " << st.name << " (layer " << *idx
-                              << ") is outside " << m.worker_id << "'s manifest range " << lo << "-" << hi << "\n";
-                    ++problems;
                 }
 
                 auto it = original_by_name.find(st.name);
@@ -122,10 +152,10 @@ int main(int argc, char** argv) {
             }
         }
 
-        std::cout << "\n" << total_tensors_checked << " / " << total_blk_tensors
-                  << " layer tensors verified byte-identical (" << human_size(total_bytes_checked) << ")\n";
+        std::cout << "\n" << total_tensors_checked << " / " << total_expected
+                  << " tensors verified byte-identical (" << human_size(total_bytes_checked) << ")\n";
 
-        bool ok = (problems == 0 && missing == 0 && duplicated == 0 && total_tensors_checked == total_blk_tensors);
+        bool ok = (problems == 0 && missing == 0 && duplicated == 0 && total_tensors_checked == total_expected);
         std::cout << (ok ? "PASS: every shard's bytes exactly match the corresponding part of the original.\n"
                           : "FAIL: see issues listed above.\n");
         return ok ? 0 : 1;
