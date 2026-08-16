@@ -15,6 +15,7 @@ struct WorkerState {
 };
 
 int main() {
+    std::cout.setf(std::ios::unitbuf); // flush every log line -- this runs long-lived and is usually piped, not a tty
     zmq::context_t ctx(1);
     zmq::socket_t router(ctx, zmq::socket_type::router);
     router.bind("tcp://*:5555");

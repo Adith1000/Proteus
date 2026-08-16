@@ -14,6 +14,8 @@ int main(int argc, char** argv) {
     std::string node_id = argv[1];
     size_t ram_mb = std::stoull(argv[2]);
 
+    std::cout.setf(std::ios::unitbuf); // flush every log line -- usually piped, not a tty
+
     zmq::context_t ctx(1);
     zmq::socket_t dealer(ctx, zmq::socket_type::dealer);
     
