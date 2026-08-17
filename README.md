@@ -8,8 +8,7 @@ watch it all happen.
 
 Everything below runs locally today, against TinyLlama-1.1B, on one
 machine simulating several nodes as separate processes. A GCP + 30B+
-model phase is designed but not yet executed — see [What's real right
-now](#whats-real-right-now).
+model phase is designed but not yet executed.
 
 ## Prerequisites
 
@@ -217,22 +216,6 @@ deploy/                         candidate/resource configs + generated manifests
 experimental/gguf_inspect.cpp   standalone GGUF metadata inspector (learning tool)
 scripts/run_local_demo.sh       automates the quickstart above
 ```
-
-## What's real right now
-
-- Local pipeline-parallel inference across N processes: **real**, verified
-  byte-exact against a single-process reference.
-- 0/1 knapsack allocation under RAM budgets: **real**.
-- Byte-exact sharding + independent verification: **real**.
-- Live liveness tracking + control UI: **real**.
-- INT8 activation quantization, zero-copy transport, measured
-  latency/payload numbers: **not yet** — the transport currently sends
-  plain F32.
-- Fault-tolerant recovery (kill a node, reroute, resume): **not yet** —
-  `control_plane.cpp` detects a dropped node (500ms heartbeat, 1500ms
-  timeout) but doesn't yet reallocate around it.
-- A 30B+ model across real distributed (e.g. GCP) nodes: **not yet** —
-  everything above has only run locally against TinyLlama-1.1B.
 
 ## Resurrecting deleted history
 
