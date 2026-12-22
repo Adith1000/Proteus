@@ -150,8 +150,8 @@
   <!-- ================= TOPOLOGY ================= -->
   <section class="panel span2">
     <div class="head">
-      <div><h2>Topology <span class="badge real">real</span></h2>
-        <div class="desc">live from control_plane's registration + heartbeat state, cross-referenced with the last-generated manifest</div>
+      <div><h2>Topology</h2>
+        <div class="desc">which worker holds which layers, updated live</div>
       </div>
       <span class="mono muted" id="manifestSource">no manifest found</span>
     </div>
@@ -163,7 +163,7 @@
   <!-- ================= RESOURCES ================= -->
   <section class="panel span2">
     <div class="head">
-      <div><h2>Resources <span class="badge real">real</span></h2>
+      <div><h2>Resources</h2>
         <div class="desc">the candidate pool the allocator picks from — cloud, personal, or local-network machines. Edited here, saved to <code class="inline">deploy/resources.json</code></div>
       </div>
     </div>
@@ -184,8 +184,7 @@
         <b>Not yet wired:</b> saving here doesn't run the allocator automatically. Copy the
         <code class="inline">candidates.txt</code> output and run
         <code class="inline">./build/allocator model.gguf candidates.txt deploy/manifest.txt</code>
-        yourself for now — a "Deploy" button that does this for you is a natural next step once
-        remote (cloud/LAN) launch is wired up.
+        yourself.
       </div>
     </div>
   </section>
@@ -193,7 +192,7 @@
   <!-- ================= CONSOLE ================= -->
   <section class="panel">
     <div class="head">
-      <div><h2>Console <span class="badge pending">pending</span></h2>
+      <div><h2>Console <span class="badge pending">not built yet</span></h2>
         <div class="desc">prompt in, streamed tokens out, per-hop latency</div>
       </div>
     </div>
@@ -202,9 +201,7 @@
       <div class="row-actions"><button disabled>run</button><span class="mono muted">n-predict:</span><input class="mono" style="width:60px" value="24" disabled></div>
       <div class="console-out">(nothing wired yet)</div>
       <div class="stub-note">
-        <b>Backs:</b> "the pipeline actually works." Day 4's pipeline runs correctly today from the
-        terminal (see the runbook) — this panel will launch it for you once resource-aware process
-        spawning (local + remote) exists.
+        This panel will run a prompt from the page. For now, start the workers from the terminal.
       </div>
     </div>
   </section>
@@ -212,7 +209,7 @@
   <!-- ================= CHAOS ================= -->
   <section class="panel">
     <div class="head">
-      <div><h2>Chaos <span class="badge pending">pending</span></h2>
+      <div><h2>Chaos <span class="badge pending">not built yet</span></h2>
         <div class="desc">kill a worker, watch the recovery clock</div>
       </div>
     </div>
@@ -222,9 +219,7 @@
         <tbody id="chaosRows"><tr><td colspan="3" class="empty-note">no live workers</td></tr></tbody>
       </table>
       <div class="stub-note">
-        <b>Backs:</b> sub-2s recovery, on demand. Needs Day 6's control-plane reallocate/rewire step
-        (the <code class="inline">PAUSE_PIPELINE</code> TODO in <code class="inline">control_plane.cpp</code>) —
-        the kill buttons are disabled until that lands.
+        This panel will stop a worker and time the recovery. It needs the control plane to hand a lost worker's layers to the others first.
       </div>
     </div>
   </section>
@@ -232,7 +227,7 @@
   <!-- ================= METRICS ================= -->
   <section class="panel span2">
     <div class="head">
-      <div><h2>Metrics <span class="badge pending">pending</span></h2>
+      <div><h2>Metrics <span class="badge pending">not built yet</span></h2>
         <div class="desc">F16 vs INT8 payload/latency, pulled from logged benchmark runs</div>
       </div>
     </div>
@@ -245,9 +240,7 @@
       <div class="metric-card"><span>median hop latency</span><span class="v">&mdash;</span></div>
       <div class="metric-card"><span>p95 hop latency</span><span class="v">&mdash;</span></div>
       <div class="stub-note">
-        <b>Backs:</b> the 45% latency / 50% payload numbers. Needs Day 5's <code class="inline">tc netem</code>
-        A/B benchmark harness to actually log something here — this panel reads whatever that harness
-        writes, it doesn't invent numbers.
+        This panel will chart results from <code class="inline">bench_transport</code>. For now, that tool prints them in the terminal.
       </div>
     </div>
   </section>
@@ -402,7 +395,7 @@ function renderChaos() {
     statusTd.innerHTML = `<span class="pill ${w.alive ? 'alive' : 'dead'}">${w.alive ? 'alive' : 'dead'}</span>`;
     tr.appendChild(statusTd);
     const actionTd = el('td');
-    actionTd.innerHTML = '<button class="small danger" disabled title="needs Day 6 reallocation logic">kill</button>';
+    actionTd.innerHTML = '<button class="small danger" disabled title="not built yet">kill</button>';
     tr.appendChild(actionTd);
     tbody.appendChild(tr);
   }

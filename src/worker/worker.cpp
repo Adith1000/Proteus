@@ -26,11 +26,19 @@
 //
 // Usage:
 //   ./worker <node_id> <ram_mb> <shard.gguf> <listen_port> <next_ip> <next_port>
-//            [--prompt "text"] [--n-predict N] [--max-ctx N]
+//            [--prompt "text"] [--n-predict N] [--max-ctx N] [--transport f32|f16|int8]
 //
 // --prompt is only meaningful for the shard holding layer 0 (it owns
 // token_embd.weight); every worker needs --n-predict to agree on how many
-// rounds the ring runs for.
+// rounds the ring runs for, and --transport to agree on the wire dtype
+// (mixing dtypes between adjacent workers would silently corrupt data --
+// see the dtype tag on every ACTIVATION message, which exists precisely
+// so a mismatch is at least *detectable*, even though nothing here
+// currently aborts on one).
+//
+// --transport itself, and the wire format it controls, live in
+// wire_protocol.hpp -- shared verbatim with bench_transport.cpp so the
+// benchmark measures this exact send/receive code, not a reimplementation.
 
 #include <zmq.hpp>
 #include <atomic>
@@ -41,62 +49,20 @@
 #include <vector>
 
 #include "network/protocol.hpp"
+#include "wire_protocol.hpp"
 
 #include "forward.hpp"
 #include "model_weights.hpp"
 #include "llama.h"
 
 using clock_type = std::chrono::steady_clock;
+using wire::Transport;
+using wire::parse_transport;
+using wire::recv_message;
+using wire::send_activation;
+using wire::send_token;
 
 namespace {
-
-enum class WireMsg : uint8_t { ACTIVATION = 0, TOKEN_ID = 1 };
-
-void send_activation(zmq::socket_t& sock, const std::vector<float>& act, int n_tokens, int n_embd) {
-    std::vector<uint8_t> buf(1 + 4 + 4 + act.size() * sizeof(float));
-    uint8_t* p = buf.data();
-    *p = static_cast<uint8_t>(WireMsg::ACTIVATION);
-    p += 1;
-    std::memcpy(p, &n_tokens, 4);
-    p += 4;
-    std::memcpy(p, &n_embd, 4);
-    p += 4;
-    std::memcpy(p, act.data(), act.size() * sizeof(float));
-    zmq::message_t msg(buf.data(), buf.size());
-    sock.send(msg, zmq::send_flags::none);
-}
-
-void send_token(zmq::socket_t& sock, int32_t token) {
-    std::vector<uint8_t> buf(1 + 4);
-    buf[0] = static_cast<uint8_t>(WireMsg::TOKEN_ID);
-    std::memcpy(buf.data() + 1, &token, 4);
-    zmq::message_t msg(buf.data(), buf.size());
-    sock.send(msg, zmq::send_flags::none);
-}
-
-// Blocks until a message arrives, then decodes it. Exactly one of the two
-// output pointers gets filled in depending on the wire tag.
-void recv_message(zmq::socket_t& sock, std::vector<float>* out_activation, int* out_n_tokens,
-                   int32_t* out_token) {
-    zmq::message_t msg;
-    auto res = sock.recv(msg, zmq::recv_flags::none);
-    (void)res;
-    const uint8_t* p = static_cast<const uint8_t*>(msg.data());
-    WireMsg tag = static_cast<WireMsg>(p[0]);
-    p += 1;
-    if (tag == WireMsg::ACTIVATION) {
-        int32_t n_tokens, n_embd;
-        std::memcpy(&n_tokens, p, 4);
-        p += 4;
-        std::memcpy(&n_embd, p, 4);
-        p += 4;
-        out_activation->resize(static_cast<size_t>(n_tokens) * n_embd);
-        std::memcpy(out_activation->data(), p, out_activation->size() * sizeof(float));
-        *out_n_tokens = n_tokens;
-    } else {
-        std::memcpy(out_token, p, 4);
-    }
-}
 
 // Registers once, then sends a HEARTBEAT every 500ms until told to stop.
 // Owns `dealer` exclusively -- nothing else on any other thread may touch
@@ -130,7 +96,7 @@ int main(int argc, char** argv) {
     if (argc < 7) {
         std::cerr << "usage: " << argv[0]
                   << " <node_id> <ram_mb> <shard.gguf> <listen_port> <next_ip> <next_port>"
-                  << " [--prompt \"text\"] [--n-predict N] [--max-ctx N]\n";
+                  << " [--prompt \"text\"] [--n-predict N] [--max-ctx N] [--transport f32|f16|int8]\n";
         return 1;
     }
     std::string node_id = argv[1];
@@ -143,11 +109,13 @@ int main(int argc, char** argv) {
     std::string prompt;
     int n_predict = 24;
     int max_ctx = 128;
+    Transport transport = Transport::F32;
     for (int i = 7; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--prompt" && i + 1 < argc) prompt = argv[++i];
         else if (a == "--n-predict" && i + 1 < argc) n_predict = std::stoi(argv[++i]);
         else if (a == "--max-ctx" && i + 1 < argc) max_ctx = std::stoi(argv[++i]);
+        else if (a == "--transport" && i + 1 < argc) transport = parse_transport(argv[++i]);
     }
 
     std::cout.setf(std::ios::unitbuf);
@@ -221,7 +189,7 @@ int main(int argc, char** argv) {
             std::cout.flush();
             if (n_predict > 0) send_token(push, next_tok);
         } else {
-            send_activation(push, activation, n_tokens, model.n_embd);
+            send_activation(push, activation, n_tokens, model.n_embd, transport);
         }
 
         // ---- rounds 1..n_predict ----
@@ -248,7 +216,7 @@ int main(int argc, char** argv) {
                     send_token(push, next_tok);
                 }
             } else {
-                send_activation(push, activation, n_tokens, model.n_embd);
+                send_activation(push, activation, n_tokens, model.n_embd, transport);
             }
         }
 

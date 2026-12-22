@@ -1,14 +1,10 @@
 # Proteus
 
-A distributed LLM inference engine: a GGUF model is split by layer across
-worker processes (pipeline parallelism), a 0/1-knapsack allocator decides
-which nodes to use under strict RAM budgets, workers pass activations
-over a ZMQ ring, and a control plane tracks liveness and serves a UI to
-watch it all happen.
+Proteus runs one language model across several worker processes, so no single one needs enough memory for the whole model. It splits a GGUF file by layer, gives each worker a slice that fits its memory limit, and passes activations around a ring over ZeroMQ.
 
-Everything below runs locally today, against TinyLlama-1.1B, on one
-machine simulating several nodes as separate processes. A GCP + 30B+
-model phase is designed but not yet executed.
+It is written in C++17. The transformer graph and KV cache are built by hand on `ggml`; the tokenizer comes from llama.cpp.
+
+So far I have run it on one Mac with TinyLlama 1.1B, with each worker as a separate process. Four workers, each given a 240 MB share, produce exactly the same text as the whole model in one process. I haven't tried it across real machines or with a larger model yet.
 
 ## Prerequisites
 
@@ -60,9 +56,8 @@ cmake --build . -j8
 cd ..
 ```
 
-This produces seven binaries in `build/`: `control_plane`, `worker`,
-`allocator`, `gguf_shard`, `gguf_shard_check`, `single_shard_infer` (all
-from `CMakeLists.txt`), plus the standalone learning tool
+This produces `control_plane`, `worker`, `allocator`, `gguf_shard`,
+`gguf_shard_check`, `single_shard_infer` and `bench_transport` in `build/`, plus the standalone learning tool
 `experimental/gguf_inspect.cpp` if you compile it separately.
 
 ## Quickstart: run the full local pipeline
@@ -169,16 +164,25 @@ text to its own stdout as it goes.
 
 Open `http://localhost:8080` while `control_plane` is running.
 
-| panel | status | shows |
-|---|---|---|
-| **Topology** | real | live node list — layer range, RAM, alive/dead, inferred network per hop |
-| **Resources** | real | editable candidate-node config (`deploy/resources.json`), persisted, feeds the allocator |
-| **Console** | stub | will run a prompt end-to-end from the UI once remote process-launch exists |
-| **Chaos** | stub | will kill a worker and time recovery once the control-plane reallocation step (Day 6) exists |
-| **Metrics** | stub | will show real F16-vs-INT8 payload/latency numbers once the benchmark harness (Day 5) exists |
+- **Topology:** each worker's layers, memory and heartbeat, updated live.
+- **Resources:** the list of candidate machines the allocator picks from. You can edit and save it here.
+- **Console, Chaos and Metrics** are placeholders. They will run prompts, kill a worker to time recovery, and chart transport costs.
 
-The stub panels say exactly what they're waiting on, in the UI itself —
-they're not broken, they're not built yet.
+If a worker stops, the control plane notices within about 1.5 seconds, but nothing takes over its layers yet, so generation stops.
+
+## Smaller messages between workers
+
+`--transport f32|f16|int8` sets the format of the activations sent between workers. Every worker in a ring must use the same one.
+
+| Format | Bytes per token | Output, on one test prompt |
+|---|---|---|
+| `f32` (default) | 8,202 | Same as the single-process run |
+| `f16` | 4,106 | Same as the single-process run |
+| `int8` | 2,062 | Wrong: the text turns into repetition |
+
+`int8` uses one scale for a whole message, which loses too much detail. It needs a scale per channel before it is usable.
+
+`./build/bench_transport <port> <n_embd> <trials>` measures send-to-receive time for each format. On macOS, `scripts/bench_network_setup.sh` can slow a port down to imitate a poor network, and `scripts/bench_network_teardown.sh` puts the settings back.
 
 ## Debugging the compute engine in isolation
 
@@ -202,7 +206,10 @@ include/network/protocol.hpp   wire messages shared by control_plane + worker
 src/control/
   control_plane.cpp            heartbeat/liveness tracking + HTTP UI/API
   allocator.cpp                0/1 knapsack node selection + layer partition
-src/worker/worker.cpp          loads a shard, runs its layers, ZMQ ring hop
+src/worker/
+  worker.cpp                   loads a shard, runs its layers, ZMQ ring hop
+  wire_protocol.hpp            message formats between workers (f32, f16, int8)
+  bench_transport.cpp          times those formats
 src/sharding/
   gguf_common.hpp              from-scratch GGUF reader/writer (shared library)
   gguf_shard.cpp                splits a model into per-worker shard files
@@ -216,10 +223,3 @@ deploy/                         candidate/resource configs + generated manifests
 experimental/gguf_inspect.cpp   standalone GGUF metadata inspector (learning tool)
 scripts/run_local_demo.sh       automates the quickstart above
 ```
-
-## Resurrecting deleted history
-
-The control-plane/worker skeleton predates most of the above (see `git
-log`) — if you ever find a piece of it missing on a fresh checkout, it's
-usually just uncommitted-deleted in the working tree, recoverable with
-`git checkout -- <path>`, not actually gone from history.
